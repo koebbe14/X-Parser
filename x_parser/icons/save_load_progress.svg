@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Save/Load Progress</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10b981"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 5.5h10l2.5 2.5v11A2.5 2.5 0 0 1 16 21H6.5A2.5 2.5 0 0 1 4 18.5V8A2.5 2.5 0 0 1 6.5 5.5Z" fill="url(#g)" opacity="0.18"/>
+  <path d="M6.75 6.25H15.6l2.15 2.15v10.1c0 1.24-1.01 2.25-2.25 2.25H6.75C5.51 20.75 4.5 19.74 4.5 18.5V8.5c0-1.24 1.01-2.25 2.25-2.25Z" fill="none" stroke="#111827" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M8 6.25v4.2h7V6.25" fill="none" stroke="#111827" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M12 12v6m0 0-2.3-2.3M12 18l2.3-2.3" fill="none" stroke="#0ea5e9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

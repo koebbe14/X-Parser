@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Export</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 8a3 3 0 0 1 3-3h7a3 3 0 0 1 3 3v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8Z" fill="url(#g)" opacity="0.16"/>
+  <path d="M7 9c0-1.38 1.12-2.5 2.5-2.5h5L17 9v9.5c0 1.24-1 2.25-2.25 2.25H8.25C7.01 20.75 6 19.74 6 18.5V9Z" fill="none" stroke="#111827" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M14.5 6.5V9c0 .55.45 1 1 1H18" fill="none" stroke="#111827" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M12 10.8v6.2m0 0-2.6-2.6M12 17l2.6-2.6" fill="none" stroke="#0ea5e9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

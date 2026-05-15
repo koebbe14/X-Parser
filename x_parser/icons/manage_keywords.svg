@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Manage Keywords</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <path d="M7 6.5A2.5 2.5 0 0 1 9.5 4h8A2.5 2.5 0 0 1 20 6.5v11A2.5 2.5 0 0 1 17.5 20h-8A2.5 2.5 0 0 1 7 17.5v-11Z" fill="url(#g)" opacity="0.18"/>
+  <path d="M8 6.75C8 5.51 9.01 4.5 10.25 4.5h6.5C18 4.5 19 5.51 19 6.75v10.5c0 1.24-1 2.25-2.25 2.25h-6.5C9.01 19.5 8 18.49 8 17.25V6.75Z" fill="none" stroke="#111827" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M10.6 8.6h5.8M10.6 11.3h5.8M10.6 14h3.6" fill="none" stroke="#111827" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M5.3 14.5l2.3-2.3a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-2.3 2.3-2.2.6.6-2.2Z" fill="#3b82f6" opacity="0.85"/>
+  <path d="M5.3 14.5l2.3-2.3a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-2.3 2.3-2.2.6.6-2.2Z" fill="none" stroke="#0f172a" stroke-width="1.1" stroke-linejoin="round"/>
+</svg>
