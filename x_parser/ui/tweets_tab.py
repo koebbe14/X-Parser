@@ -131,6 +131,7 @@ class TweetsTab(QWidget):
         self.table.horizontalHeader().customContextMenuRequested.connect(
             lambda pos: self._column_menu_at(self.table, self.model, pos)
         )
+        self.table.setSortingEnabled(True)
 
         self._media_delegate = None
         self._html_delegate = None
@@ -778,15 +779,43 @@ class TweetsTab(QWidget):
             lines.append("\t".join(t[1] for t in cells))
         QApplication.clipboard().setText("\n".join(lines))
 
+    def _open_column_config_for(self, table: QTableView, model: SimpleTableModel) -> None:
+        from .column_config_dialog import ColumnConfigDialog
+
+        cols = list(model._columns)
+        hidden = {cols[i] for i in range(len(cols)) if table.isColumnHidden(i)}
+        dlg = ColumnConfigDialog(cols, cols, hidden, self)
+        if dlg.exec_() != dlg.Accepted:
+            return
+        order, hidden_new = dlg.get_config()
+        rows_list = [dict(model.rowObject(r) or {}) for r in range(model.rowCount())]
+        model.setRows(rows_list, order)
+        for i, name in enumerate(order):
+            table.setColumnHidden(i, name in hidden_new)
+        self._apply_selection_delegates_to_table(table, model)
+        table.resizeColumnsToContents()
+        table.resizeRowsToContents()
+        save_hidden = getattr(table, "_xparser_save_hidden", None)
+        if callable(save_hidden):
+            save_hidden()
+
+    def _open_column_config(self) -> None:
+        self._open_column_config_for(self.table, self.model)
+
     def _column_menu_at(self, table: QTableView, model: SimpleTableModel, pos) -> None:
         header = table.horizontalHeader()
         menu = QMenu(self)
+        act_cfg = menu.addAction("Configure columns…")
+        menu.addSeparator()
         cols = list(model._columns)
         for i, name in enumerate(cols):
             act = menu.addAction(("☑ " if not table.isColumnHidden(i) else "☐ ") + name)
             act.setData(i)
         chosen = menu.exec_(header.mapToGlobal(pos))
         if not chosen:
+            return
+        if chosen == act_cfg:
+            self._open_column_config_for(table, model)
             return
         i = int(chosen.data())
         table.setColumnHidden(i, not table.isColumnHidden(i))

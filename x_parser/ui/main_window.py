@@ -161,6 +161,8 @@ class XParserMainWindow(QMainWindow):
             load_table_prefs_by_name(self.settings, "records_table", self.records.table)
             attach_table_prefs_by_name(self.settings, "users_directory_table", self.users.table)
             load_table_prefs_by_name(self.settings, "users_directory_table", self.users.table)
+            attach_table_prefs_by_name(self.settings, "tweets_table", self.tweets.table)
+            load_table_prefs_by_name(self.settings, "tweets_table", self.tweets.table)
         except Exception:
             pass
 

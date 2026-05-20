@@ -1522,25 +1522,42 @@ class ReviewTab(QWidget):
                 self._update_review_button_label(self.conv_selector.itemData(idx))
 
     def _column_menu(self, pos):
-        header = self.table.horizontalHeader()
+        self._column_menu_at(self.table, self.model, pos)
+
+    def _column_menu_at(self, table: QTableView, model: SimpleTableModel, pos) -> None:
+        header = table.horizontalHeader()
         menu = QMenu(self)
         act_cfg = menu.addAction("Configure columns…")
         menu.addSeparator()
-        cols = list(self.model._columns)
+        cols = list(model._columns)
         for i, name in enumerate(cols):
-            act = menu.addAction(("☑ " if not self.table.isColumnHidden(i) else "☐ ") + name)
+            act = menu.addAction(("☑ " if not table.isColumnHidden(i) else "☐ ") + name)
             act.setData(i)
         chosen = menu.exec_(header.mapToGlobal(pos))
         if not chosen:
             return
         if chosen == act_cfg:
-            self._open_column_config()
+            if table is self.table and model is self.model:
+                self._open_column_config()
+            else:
+                hidden = {cols[i] for i in range(len(cols)) if table.isColumnHidden(i)}
+                dlg = ColumnConfigDialog(cols, cols, hidden, self)
+                if dlg.exec_() != dlg.Accepted:
+                    return
+                order, hidden_new = dlg.get_config()
+                rows_list = [dict(model.rowObject(r) or {}) for r in range(model.rowCount())]
+                model.setRows(rows_list, order)
+                for i, name in enumerate(order):
+                    table.setColumnHidden(i, name in hidden_new)
+                self._apply_timeline_delegates_to_table(table, model, order)
+                self._tune_timeline_column_widths_for(table, order)
+                table.resizeRowsToContents()
             return
         d = chosen.data()
         if d is None:
             return
         i = int(d)
-        self.table.setColumnHidden(i, not self.table.isColumnHidden(i))
-        save_hidden = getattr(self.table, "_xparser_save_hidden", None)
+        table.setColumnHidden(i, not table.isColumnHidden(i))
+        save_hidden = getattr(table, "_xparser_save_hidden", None)
         if callable(save_hidden):
             save_hidden()

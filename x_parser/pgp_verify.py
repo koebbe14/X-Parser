@@ -7,7 +7,6 @@ import tempfile
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Iterable
 
 
 class VerifyStatus(str, Enum):
@@ -40,8 +39,7 @@ class VerificationSummary:
 
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd,
+    kw: dict = dict(
         env=env,
         text=True,
         encoding="utf-8",
@@ -51,6 +49,12 @@ def _run(cmd: list[str], *, env: dict[str, str] | None = None) -> subprocess.Com
         shell=False,
         check=False,
     )
+    if os.name == "nt":
+        try:
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+        except AttributeError:
+            pass
+    return subprocess.run(cmd, **kw)
 
 
 def find_gpg() -> str | None:
@@ -68,7 +72,11 @@ def _try_pgpy_verify(
     txt_paths: list[Path],
 ) -> VerificationSummary:
     """
-    Verify using pure-Python PGPy, avoiding external gpg.exe.
+    Verify using pure-Python PGPy when gpg.exe is not available.
+
+    PGPy does not robustly handle UTF-8 cleartext inside ASCII-armored signed messages (pgpy
+    treats non-ASCII bodies as binary). Prefer gpg when possible; use X_PARSER_PGP_BACKEND=pgpy
+    only if you must avoid gpg and accept verification gaps on such files.
     """
     try:
         import pgpy  # type: ignore
@@ -97,14 +105,19 @@ def _try_pgpy_verify(
             results=[VerifyResult(path=str(key_path), status=VerifyStatus.ERROR, message=f"Failed to load PGP key: {e}")],
         )
 
+    _cleartext_armor_start = b"-----BEGIN PGP SIGNED MESSAGE-----"
+
     for p in txt_paths:
         try:
-            raw = p.read_text(encoding="utf-8", errors="replace")
+            raw = p.read_bytes()
         except Exception as e:
             results.append(VerifyResult(path=str(p), status=VerifyStatus.ERROR, message=str(e)))
             continue
 
-        if "-----BEGIN PGP SIGNED MESSAGE-----" not in raw[:2000]:
+        # PGPy's from_blob(str) encodes with latin-1 and breaks on Unicode in productions;
+        # pass raw bytes (same as gpg --verify) instead.
+        head = raw[:4000]
+        if _cleartext_armor_start not in head:
             results.append(VerifyResult(path=str(p), status=VerifyStatus.SKIPPED, message="Not cleartext signed"))
             continue
 
@@ -130,7 +143,13 @@ def verify_production_cleartext_signatures(
     """
     Verify all cleartext-signed .txt files under production_root using the public key file.
 
-    Uses an isolated temporary GNUPGHOME to avoid modifying user state.
+    Uses an isolated temporary GNUPGHOME to avoid modifying user state when gpg.exe is used.
+
+    When gpg.exe is on PATH, it is always used (correct for UTF-8 cleartext signatures). PGPy is
+    only used if gpg is not found, or if you set X_PARSER_PGP_BACKEND=pgpy (best-effort only).
+
+    Large productions verify with one gpg subprocess per signed file; that can be slow—see
+    Windows Defender / AV exclusions for the app install folder if needed.
     """
     root = Path(production_root)
     key_path = root / key_filename
@@ -139,9 +158,9 @@ def verify_production_cleartext_signatures(
         matches = list(root.rglob(key_filename))
         if matches:
             key_path = matches[0]
+
     gpg = find_gpg()
 
-    results: list[VerifyResult] = []
     if not key_path.exists():
         return VerificationSummary(
             key_path=None,
@@ -162,9 +181,12 @@ def verify_production_cleartext_signatures(
         if p.is_file() and p.name.lower() != "readme.txt"
     ]
 
-    if not gpg:
+    force_pgpy = os.environ.get("X_PARSER_PGP_BACKEND", "").strip().lower() == "pgpy"
+
+    if not gpg or force_pgpy:
         return _try_pgpy_verify(key_path=key_path, txt_paths=txt_paths)
 
+    results: list[VerifyResult] = []
     homedir = tempfile.mkdtemp(prefix="xparser_gnupg_")
     env = dict(os.environ)
     env["GNUPGHOME"] = homedir

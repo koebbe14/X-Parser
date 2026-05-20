@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QItemSelectionModel
 from PyQt5.QtGui import QFont, QGuiApplication
 from PyQt5.QtWidgets import (
     QDialog,
@@ -15,12 +15,15 @@ from PyQt5.QtWidgets import (
     QMenu,
     QPushButton,
     QSplitter,
+    QTableView,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
 )
 
+from ..readme_catalog import GLOSSARY_CATEGORY_ORDER, categorize_stem
 from ..search_index import SearchDocument, SearchHit, search_documents
+from .models import STABLE_KEY_ROLE
 from .bordered_delegate import BorderedCellDelegate
 from .message_viewer_dialog import highlight_terms_plain
 from .media_delegate import MediaRenderState, MediaThumbnailDelegate
@@ -78,6 +81,8 @@ class SearchDialog(QDialog):
         self._hits: list[SearchHit] = []
         self._highlight_terms: list[str] = []
         self._main_window = main_window
+        self._preview_kind: str | None = None
+        self._preview_hit_ix: int | None = None
 
         layout = QVBoxLayout(self)
 
@@ -126,6 +131,10 @@ class SearchDialog(QDialog):
         self.preview.setModel(self.preview_model)
         self.preview.setItemDelegate(SoftRowSelectionDelegate(None, self.preview))
         self.preview.setWordWrap(True)
+        self.preview.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.preview.customContextMenuRequested.connect(self._preview_context_menu)
+        self.preview.horizontalHeader().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.preview.horizontalHeader().customContextMenuRequested.connect(self._preview_header_context_menu)
 
         splitter.addWidget(self.preview)
         splitter.setStretchFactor(0, 1)
@@ -303,6 +312,8 @@ class SearchDialog(QDialog):
                         0,
                         f"Shows all {len(flat_ixs)} {_GROUP_LABEL[gkey]} matches together in the preview table.",
                     )
+            elif gkey == "records":
+                self._add_records_hits_to_tree(parent, entries)
             else:
                 for j, (flat_i, h) in enumerate(entries):
                     ch = QTreeWidgetItem([str(j + 1)])
@@ -323,24 +334,351 @@ class SearchDialog(QDialog):
                         ixs_copy = list(flat_ixs)
 
                         def _go(xs: list[int] = ixs_copy) -> None:
-                            self._update_preview_for_flat_thread_tweet_group(xs)
+                            self._update_preview_for_hit_group(xs)
 
                         callback = _go
                         break
                 elif p.childCount() > 0:
-                    chosen = p.child(0)
-                    ix0 = int(chosen.data(0, _HIT_TREE_ROLE_HIT_IX) or 0)
+                    chosen = self._first_hit_leaf(p)
+                    if chosen is None:
+                        continue
+                    raw_g = chosen.data(0, _HIT_TREE_ROLE_GROUP_HIT_LIST)
+                    if isinstance(raw_g, list) and raw_g:
+                        ixs_copy = list(raw_g)
 
-                    def _one(ix: int = ix0) -> None:
-                        self._update_preview_for_hit(ix)
+                        def _grp(xs: list[int] = ixs_copy) -> None:
+                            self._update_preview_for_hit_group(xs)
 
-                    callback = _one
+                        callback = _grp
+                    else:
+                        ix0 = self._hit_index_from_item(chosen)
+                        if ix0 is None:
+                            continue
+
+                        def _one(ix: int = ix0) -> None:
+                            self._update_preview_for_hit(ix)
+
+                        callback = _one
                     break
             if chosen is not None and callback is not None:
                 self.result_tree.setCurrentItem(chosen)
                 callback()
         except Exception:
             pass
+
+    def _add_records_hits_to_tree(
+        self, parent: QTreeWidgetItem, entries: list[tuple[int, SearchHit]]
+    ) -> None:
+        """Group Records hits by readme category and stem (same layout as Records tab tree)."""
+        by_cat_stem: dict[str, dict[str, list[tuple[int, SearchHit]]]] = {}
+        for flat_i, h in entries:
+            stem = str(h.record_type or "").strip() or "unknown"
+            cat = categorize_stem(stem)
+            by_cat_stem.setdefault(cat, {}).setdefault(stem, []).append((flat_i, h))
+
+        cat_keys = [c for c in GLOSSARY_CATEGORY_ORDER if c in by_cat_stem]
+        for c in sorted(by_cat_stem.keys()):
+            if c not in cat_keys:
+                cat_keys.append(c)
+
+        for cat in cat_keys:
+            stems = by_cat_stem.get(cat)
+            if not stems:
+                continue
+            cat_flat = [fi for stem_list in stems.values() for fi, _h in stem_list]
+            cat_item = QTreeWidgetItem([f"{cat} ({len(cat_flat)})"])
+            cat_item.setData(0, _HIT_TREE_ROLE_SECTION, "category")
+            cat_item.setData(0, _HIT_TREE_ROLE_GROUP_HIT_LIST, cat_flat)
+            cat_item.setExpanded(True)
+
+            for stem in sorted(stems.keys()):
+                stem_entries = stems[stem]
+                stem_flat = [fi for fi, _h in stem_entries]
+                stem_item = QTreeWidgetItem([f"{stem} ({len(stem_entries)})"])
+                stem_item.setData(0, _HIT_TREE_ROLE_SECTION, "stem")
+                stem_item.setData(0, _HIT_TREE_ROLE_GROUP_HIT_LIST, stem_flat)
+                stem_item.setExpanded(len(stem_entries) <= 25)
+                cat_item.addChild(stem_item)
+
+                for j, (flat_i, h) in enumerate(stem_entries):
+                    ch = QTreeWidgetItem([str(j + 1)])
+                    ch.setData(0, _HIT_TREE_ROLE_HIT_IX, flat_i)
+                    ch.setToolTip(0, self._hit_leaf_tooltip(h))
+                    stem_item.addChild(ch)
+
+            parent.addChild(cat_item)
+
+    def _set_preview_kind(self, kind: str | None, *, hit_ix: int | None = None) -> None:
+        self._preview_kind = kind
+        self._preview_hit_ix = hit_ix
+        self.preview.setSortingEnabled(kind in _GROUP_TREE_FLAT)
+
+    def _preview_context_menu(self, pos) -> None:
+        mw = self._main_window
+        if mw is None:
+            return
+        kind = self._preview_kind
+        table = self.preview
+        model = self.preview_model
+        if kind == "threads":
+            mw.review._context_menu_at(table, model, pos)
+        elif kind == "tweets":
+            mw.tweets._context_menu_at(table, model, pos)
+        elif kind == "records":
+            self._records_preview_context_menu(table, model, pos)
+        elif kind == "media":
+            self._media_preview_context_menu(table, model, pos)
+        elif kind == "users":
+            self._users_preview_context_menu(table, model, pos)
+
+    def _preview_header_context_menu(self, pos) -> None:
+        mw = self._main_window
+        if mw is None:
+            return
+        kind = self._preview_kind
+        if kind == "threads":
+            mw.review._column_menu_at(self.preview, self.preview_model, pos)
+        elif kind == "tweets":
+            mw.tweets._column_menu_at(self.preview, self.preview_model, pos)
+
+    def _records_preview_context_menu(self, table: QTableView, model, pos) -> None:
+        from PyQt5.QtWidgets import QApplication
+
+        from .media_delegate import viewport_pos_for_table_context_menu
+
+        mw = self._main_window
+        if mw is None:
+            return
+        vp_pos = viewport_pos_for_table_context_menu(table, pos)
+        sm = table.selectionModel()
+        if sm is None:
+            return
+        if not sm.selectedIndexes():
+            idx = table.indexAt(vp_pos)
+            if idx.isValid():
+                sm.select(idx, QItemSelectionModel.Select)
+        selected = sm.selectedIndexes()
+        if not selected:
+            return
+        rows = sorted({ix.row() for ix in selected})
+        rec = mw.records
+        tags0: set[str] = set()
+        obj0 = model.rowObject(rows[0]) or {}
+        sk0 = str(obj0.get("_stable_key") or "")
+        if sk0:
+            tags0 = set(rec._tag_map.get(sk0) or set())
+
+        menu = QMenu(self)
+        tag_menu = menu.addMenu("Tags")
+        for t in sorted(rec.tag_colors.keys()):
+            act = tag_menu.addAction(("Remove " if t in tags0 else "Add ") + t)
+            act.setData(("tag", t))
+
+        border_menu = menu.addMenu("Borders")
+        border_menu.addAction("Add cell border(s) for selection").setData(("border_cell", "add"))
+        border_menu.addAction("Remove cell border(s) for selection").setData(("border_cell", "rm"))
+        border_menu.addAction("Add rectangle border around selection").setData(("border_rect", "add"))
+        border_menu.addAction("Clear all rectangle borders").setData(("border_rect", "clear"))
+        menu.addSeparator()
+        menu.addAction("Copy Selected Row(s)").setData(("copy", "tsv"))
+        menu.addAction("Copy Selected Cell(s)").setData(("copy", "cells"))
+        menu.addSeparator()
+        menu.addAction("View full JSON data…").setData(("json", "view"))
+        menu.addSeparator()
+        menu.addAction("Glossary").setData(("glossary", "open"))
+
+        chosen = menu.exec_(table.viewport().mapToGlobal(vp_pos))
+        if not chosen:
+            return
+        data = chosen.data()
+        if isinstance(data, tuple) and data:
+            kind = data[0]
+            if kind == "tag":
+                t = str(data[1])
+                for r in rows:
+                    sk = model.data(model.index(r, 0), STABLE_KEY_ROLE)
+                    if not sk:
+                        sk = str((model.rowObject(r) or {}).get("_stable_key") or "")
+                    if not sk:
+                        continue
+                    sks = str(sk)
+                    cur = set(rec._tag_map.get(sks) or set())
+                    if t in cur:
+                        cur.discard(t)
+                    else:
+                        cur.add(t)
+                    rec._tag_map[sks] = cur
+                    obj = model.rowObject(r) or {}
+                    obj["_tags"] = set(cur)
+                    tl = model.index(r, 0)
+                    br = model.index(r, model.columnCount() - 1)
+                    model.dataChanged.emit(tl, br, [Qt.BackgroundRole])
+                table.viewport().update()
+                return
+            if kind == "border_cell":
+                op = str(data[1])
+                if op == "add":
+                    for i in selected:
+                        sk = model.data(i, STABLE_KEY_ROLE) or (model.rowObject(i.row()) or {}).get(
+                            "_stable_key"
+                        )
+                        if sk:
+                            rec.cell_borders.add((str(sk), i.column()))
+                else:
+                    for i in selected:
+                        sk = model.data(i, STABLE_KEY_ROLE) or (model.rowObject(i.row()) or {}).get(
+                            "_stable_key"
+                        )
+                        if sk:
+                            rec.cell_borders.discard((str(sk), i.column()))
+                table.viewport().update()
+                return
+            if kind == "border_rect":
+                op = str(data[1])
+                if op == "clear":
+                    rec.selection_borders.clear()
+                elif op == "add":
+                    rs = [i.row() for i in selected]
+                    cs = [i.column() for i in selected]
+                    if rs and cs:
+                        r0, r1 = min(rs), max(rs)
+                        c0, c1 = min(cs), max(cs)
+                        cells: list[tuple[str, int]] = []
+                        for r in range(r0, r1 + 1):
+                            sk = model.data(model.index(r, 0), STABLE_KEY_ROLE)
+                            if not sk:
+                                sk = (model.rowObject(r) or {}).get("_stable_key")
+                            if not sk:
+                                continue
+                            sks = str(sk)
+                            for c in range(c0, c1 + 1):
+                                if 0 <= c < model.columnCount():
+                                    cells.append((sks, c))
+                        if cells:
+                            rec.selection_borders.add(frozenset(cells))
+                table.viewport().update()
+                return
+            if kind == "copy":
+                cols = list(model._columns)
+                if data[1] == "tsv":
+                    lines = ["\t".join(cols)]
+                    for r in rows:
+                        obj = model.rowObject(r) or {}
+                        lines.append("\t".join(str(obj.get(c, "") or "") for c in cols))
+                    QApplication.clipboard().setText("\n".join(lines))
+                elif data[1] == "cells":
+                    by_row: dict[int, list[tuple[int, str]]] = {}
+                    for ix in selected:
+                        r, c = ix.row(), ix.column()
+                        if c < 0 or c >= len(cols):
+                            continue
+                        obj = model.rowObject(r) or {}
+                        by_row.setdefault(r, []).append((c, str(obj.get(cols[c], "") or "")))
+                    lines = []
+                    for r in sorted(by_row.keys()):
+                        cells = sorted(by_row[r], key=lambda t: t[0])
+                        lines.append("\t".join(t[1] for t in cells))
+                    QApplication.clipboard().setText("\n".join(lines))
+                return
+            if kind == "json":
+                raw = obj0.get("_raw")
+                if raw is None and self._preview_hit_ix is not None:
+                    hit = self._hits[self._preview_hit_ix]
+                    doc_id = str(hit.doc_id or "")
+                    if ":" in doc_id:
+                        stem, idx_s = doc_id.rsplit(":", 1)
+                        try:
+                            row_i = int(idx_s)
+                            rec._load_stem(stem)
+                            sk = rec.model.data(rec.model.index(row_i, 0), STABLE_KEY_ROLE)
+                            if sk:
+                                raw = rec._stable_to_raw.get(str(sk))
+                        except Exception:
+                            pass
+                if raw is not None:
+                    import json
+
+                    from .records_browser import _JsonViewDialog
+
+                    txt = json.dumps(raw, indent=2, ensure_ascii=False)
+                    _JsonViewDialog("Full JSON record", txt, self).exec_()
+                return
+            if kind == "glossary":
+                from .glossary_dialog import open_production_glossary
+
+                open_production_glossary(mw)
+                return
+
+    def _media_preview_context_menu(self, table: QTableView, model, pos) -> None:
+        mw = self._main_window
+        if mw is None:
+            return
+        from .media_delegate import blur_media_path_for_table_context_menu, viewport_pos_for_table_context_menu
+
+        vp = viewport_pos_for_table_context_menu(table, pos)
+        mp = blur_media_path_for_table_context_menu(table, model, pos)
+        menu = QMenu(self)
+        tag_menu = menu.addMenu("Tags")
+        current_tags: set[str] = set()
+        if mp:
+            current_tags = set(mw.media.media_tags_for_path(str(mp)))
+        for t in sorted(mw.media.tag_colors.keys()):
+            act = tag_menu.addAction(("Remove " if t in current_tags else "Add ") + t)
+            act.setData(("tag", t))
+        if mp:
+            menu.addSeparator()
+            is_b = mp in set(getattr(mw.review, "blurred_media_paths", set()) or set())
+            menu.addAction("Unblur this media" if is_b else "Blur this media").setData(("blur_media", mp))
+        chosen = menu.exec_(table.viewport().mapToGlobal(vp))
+        if not chosen:
+            return
+        data = chosen.data()
+        if not isinstance(data, tuple) or not data:
+            return
+        if data[0] == "blur_media" and hasattr(mw, "toggle_blurred_media_path"):
+            mw.toggle_blurred_media_path(str(data[1]))
+            table.viewport().update()
+        elif data[0] == "tag" and mp:
+            t = str(data[1])
+            cur = set(mw.media.media_tags_for_path(str(mp)))
+            if t in cur:
+                cur.discard(t)
+            else:
+                cur.add(t)
+            mw.media.set_media_tags(str(mp), cur)
+            if hasattr(mw, "apply_media_tag_to_referencing_rows"):
+                mw.apply_media_tag_to_referencing_rows(str(mp), t, add=(t in cur))
+            table.viewport().update()
+
+    def _users_preview_context_menu(self, table: QTableView, model, pos) -> None:
+        from PyQt5.QtWidgets import QApplication
+
+        idx = table.indexAt(pos)
+        if not idx.isValid():
+            return
+        obj = model.rowObject(idx.row()) or {}
+        uid = str(obj.get("UserID") or obj.get("_uid") or "").strip()
+        menu = QMenu(self)
+        act_copy_id = menu.addAction("Copy User ID")
+        act_copy_id.setEnabled(bool(uid))
+        chosen = menu.exec_(table.viewport().mapToGlobal(pos))
+        if chosen == act_copy_id and uid:
+            QApplication.clipboard().setText(uid)
+
+    @staticmethod
+    def _first_hit_leaf(root: QTreeWidgetItem) -> QTreeWidgetItem | None:
+        """Descend to the first leaf that carries a hit index or a non-empty hit group list."""
+        node = root
+        while node is not None and node.childCount() > 0:
+            node = node.child(0)
+        if node is None:
+            return None
+        if node.data(0, _HIT_TREE_ROLE_HIT_IX) is not None:
+            return node
+        raw = node.data(0, _HIT_TREE_ROLE_GROUP_HIT_LIST)
+        if isinstance(raw, list) and raw:
+            return node
+        return None
 
     def _hit_index_from_item(self, it: QTreeWidgetItem | None) -> int | None:
         if it is None:
@@ -359,7 +697,7 @@ class SearchDialog(QDialog):
             return
         raw = it.data(0, _HIT_TREE_ROLE_GROUP_HIT_LIST)
         if isinstance(raw, list):
-            self._update_preview_for_flat_thread_tweet_group(list(raw))
+            self._update_preview_for_hit_group(list(raw))
             return
         ix = self._hit_index_from_item(it)
         if ix is None:
@@ -430,6 +768,25 @@ class SearchDialog(QDialog):
         row.setdefault("_media_paths", list(hit.media_paths) if hit.media_paths else [])
         row.setdefault("_tags", set())
         row["_stable_key"] = hit.stable_key
+        mw = self._main_window
+        if _canonical_group(hit.view_kind) == "records" and mw is not None and ":" in str(hit.doc_id or ""):
+            stem, idx_s = str(hit.doc_id).rsplit(":", 1)
+            try:
+                row_i = int(idx_s)
+                rec = mw.records
+                if rec.current_record_stem() != stem:
+                    rec._load_stem(stem)
+                if 0 <= row_i < rec.model.rowCount():
+                    sk = rec.model.data(rec.model.index(row_i, 0), STABLE_KEY_ROLE)
+                    if sk:
+                        sks = str(sk)
+                        row["_stable_key"] = sks
+                        row["_tags"] = set(rec._tag_map.get(sks) or set())
+                        raw = rec._stable_to_raw.get(sks)
+                        if raw is not None:
+                            row["_raw"] = raw
+            except Exception:
+                pass
         return row
 
     def _formatted_row_and_tooltips(self, hit: SearchHit) -> tuple[dict, list[str], dict[str, str]]:
@@ -522,8 +879,9 @@ class SearchDialog(QDialog):
         f.setBold(True)
         hh.setFont(f)
 
-    def _update_preview_for_flat_thread_tweet_group(self, indices: list[object]) -> None:
-        """Show every Threads/Tweets hit in the preview grid (single category at a time)."""
+    def _update_preview_for_hit_group(self, indices: list[object]) -> None:
+        """Show every hit in a tree group (Threads/Tweets flat bucket, or Records category/stem)."""
+        self._set_preview_kind(None)
         self._clear_preview_column_delegates()
         self.preview.setItemDelegate(SoftRowSelectionDelegate(None, self.preview))
 
@@ -545,8 +903,9 @@ class SearchDialog(QDialog):
 
         hits = [self._hits[v] for v in ix_list]
         cg = _canonical_group(hits[0].view_kind)
-        if cg not in _GROUP_TREE_FLAT:
+        if cg not in _GROUP_TREE_FLAT and cg != "records":
             return
+        self._set_preview_kind(cg, hit_ix=ix_list[0] if ix_list else None)
 
         row_tuple: list[tuple[dict, list[str]]] = []
         combined_tips: dict[str, str] = {}
@@ -603,6 +962,8 @@ class SearchDialog(QDialog):
                 mw.tweets._apply_selection_delegates_to_table(self.preview, self.preview_model)
                 mw.tweets._sync_column_widths_from_main_tweets(self.preview, master_cols)
                 self.preview.resizeRowsToContents()
+            elif cg == "records":
+                mw.records.apply_column_delegates_to_table(self.preview, self.preview_model)
             self.preview.setItemDelegate(SoftRowSelectionDelegate(None, self.preview))
         except Exception:
             self.preview.setItemDelegate(SoftRowSelectionDelegate(None, self.preview))
@@ -615,6 +976,7 @@ class SearchDialog(QDialog):
         self._clear_preview_column_delegates()
         self.preview.setItemDelegate(SoftRowSelectionDelegate(None, self.preview))
         if ix < 0 or ix >= len(self._hits):
+            self._set_preview_kind(None)
             self.preview_model.setRows([], [])
             return
         hit = self._hits[ix]
@@ -622,6 +984,7 @@ class SearchDialog(QDialog):
         mw = self._main_window
         vk = hit.view_kind
         cg = _canonical_group(vk)
+        self._set_preview_kind(cg, hit_ix=ix)
 
         if cg == "media":
             html_row, cols, _tips = self._formatted_row_and_tooltips(hit)

@@ -118,7 +118,10 @@ _HELP_ARTICLE_BODY = """\
 
 <h3>Global Search — results tree</h3>
 <ul>
-  <li><b>Copy hit snippet lines (selected)</b> collects preview text from highlighted hits; <b>double-click</b> still navigates to the source.</li>
+  <li><b>Records</b> hits are grouped by readme <b>category</b> and <b>stem</b> (same as the Records tab tree), not numbered 1–2–3 at the top level.</li>
+  <li>The <b>preview table</b> uses the same right-click menus as Threads, Tweets, Records, Media, or Users (tags, copy, JSON, borders, etc.).</li>
+  <li>Threads/Tweets previews support column header right-click (show/hide, configure) and click-to-sort.</li>
+  <li><b>Copy hit snippet lines (selected)</b> on the results tree still collects snippet text; <b>double-click</b> navigates to the source.</li>
 </ul>
 
 <h3>Tagged Items window</h3>
@@ -162,7 +165,7 @@ _HELP_ARTICLE_BODY = """\
   <li>Tweet timeline mirrors production order with thumbnails, tagging, blur, filtering, keyword emphasis,\
  and configurable columns (<b>Tweets</b> header menu).</li>
   <li><b>Right-click the table</b> for Tags, Borders, JSON, URL viewer, copy rows vs cells, per-thumbnail blur, and tweet <b>Add Note</b> when one tweet is implied — details under <b>Right-click menus</b>.</li>
-  <li>Column header right-click: show/hide columns.</li>
+  <li>Column header right-click: <b>Configure columns…</b> and show/hide columns; click a header to sort.</li>
 </ul>
 
 <a name="sect-records"></a>
